@@ -263,7 +263,7 @@ def maybe_refresh(max_age=240):
         return 0
     SYNC["t"] = time.time()  # also throttles retries while offline
     try:
-        return refresh(months=1, timeout=8)
+        return refresh(months=2, timeout=8)
     except Exception:
         SYNC["ok"] = False
         return 0
