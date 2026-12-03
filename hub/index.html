@@ -148,15 +148,21 @@
   .pzrow svg { display: block; width: var(--S); height: var(--S); min-width: 280px; min-height: 280px; }
   .evalbar { position: relative; width: 38px; background: #2a2a2a; border: 1px solid var(--line2); flex: none; }
   .evalbar::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: #777; z-index: 1; }
-  .evalbar #pzFill, .evalbar #gvFill, .evalbar #rvFill { position: absolute; left: 0; right: 0; background: #ececec; transition: height .25s; }
+  .evalbar #pzFill, .evalbar #gvFill, .evalbar #rvFill, .evalbar #anFill { position: absolute; left: 0; right: 0; background: #ececec; transition: height .25s; }
   .evalbar span { position: absolute; left: 3px; right: 3px; z-index: 2; text-align: center; white-space: nowrap; font: 600 11px/1 var(--mono); padding: 4px 0; background: #000; color: #fff; border: 1px solid #555; }
-  .pznav { display: flex; gap: 6px; margin-top: 8px; }
+  .pznav { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .anbest { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line2); border-left: 3px solid #f48c3c; background: var(--panel); margin-bottom: 10px; }
+  .anbest .anmv { font: 700 22px var(--mono); } .anbest .anev { font: 600 13px var(--mono); color: var(--muted); }
+  .anline { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); font: 12.5px var(--mono); cursor: pointer; } .anline:hover { background: #151515; } .anline:last-child { border-bottom: 0; }
+  .anline .ev { font-weight: 700; } .anline .pv { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .anline .pv b { color: var(--fg); }
+  #anMoves { max-height: 160px; overflow-y: auto; }
   .pzpanel { flex: 1; min-width: 250px; display: flex; flex-direction: column; }
   .pzmsg { min-height: 5.5em; padding: 10px 12px; border: 1px solid var(--line); background: #0a0a0a; font-size: 13px; line-height: 1.5; }
   .mvs { display: flex; flex-wrap: wrap; gap: 3px 8px; font: 12.5px var(--mono); min-height: 1.6em; }
   .mv { cursor: pointer; padding: 1px 4px; border-radius: 2px; } .mv:hover { background: #222; } .mv.on { background: #fff; color: #000; font-weight: 700; }
   .pzbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 12px; } .pzbtns .btn { padding: 7px 8px; } .pzbtns .primary { grid-column: 1 / -1; }
   .pzbtns .btn.hide { display: none; }
+  #anFollow.on { background: var(--fg); color: #000; }
   .mtbar { display: flex; height: 6px; background: var(--panel2); gap: 1px; } .mtbar i { display: block; height: 100%; }
   @media (max-width: 1250px) { .pzwrap { grid-template-columns: 1fr; } .pzcard { flex-wrap: wrap; } }
   /* hover states */
@@ -307,6 +313,10 @@
   }
   @media (max-width: 560px) {
     :root { --S: calc(100vw - 58px); --S2: calc(100vw - 50px); --RV: calc(100vw - 104px); --GV: calc(100vw - 92px); }
+    #tab-analysis .pzcard { padding: 10px; } #tab-analysis .pzboard { flex: 1 1 100%; min-width: 0; } #tab-analysis .pzpanel { min-width: 0; }
+    #tab-analysis .evalbar { width: 30px; } #tab-analysis .evalbar span { font-size: 10px; left: 1px; right: 1px; }
+    #tab-analysis .pzrow svg { width: var(--GV); height: var(--GV); min-width: 0; min-height: 0; }
+    #tab-analysis .pznav .btn { flex: 1 1 auto; padding: 7px 8px; }
     .seg { max-width: 100%; } .seg button { flex: 1 1 auto; padding: 6px 7px; letter-spacing: .06em; font-size: 10px; }
     #rvList { max-height: 62vh; } #rvDetail, .oprow { scroll-margin-top: 56px; } .card { scroll-margin-top: 56px; }
     .rvsum { flex-direction: column; align-items: stretch; gap: 10px; } .rvsum > div[style] { text-align: left !important; }
@@ -328,6 +338,7 @@
     <button data-tab="review">Review</button>
     <button data-tab="openings">Openings</button>
     <button data-tab="explorer">Explorer</button>
+    <button data-tab="analysis">Analysis</button>
     <button data-tab="training">Training</button>
     <button data-tab="mates">Mates</button>
     <button data-tab="bot">Vs bot</button>
@@ -343,6 +354,7 @@
   <section id="tab-review" class="hide"></section>
   <section id="tab-openings" class="hide"></section>
   <section id="tab-explorer" class="hide"></section>
+  <section id="tab-analysis" class="hide"></section>
   <section id="tab-training" class="hide"></section>
   <section id="tab-mates" class="hide"></section>
   <section id="tab-bot" class="hide"></section>
@@ -1293,6 +1305,97 @@ function renderGeneric(svg, st) {
   svg.innerHTML = g;
 }
 
+/* ---------- analysis board: play both sides from the start, Stockfish says the best move for whoever is to move ---------- */
+const AN_START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const AN = { Chess: null, moves: [], cursor: 0, pos: [], flip: false, follow: false, sel: null, lines: null, depth: 0, ticket: 0, showArrow: true };
+function anBuild() {   // positions after each move: [{fen, san, uci, legal}]
+  const b = new AN.Chess(); const pos = [{ fen: b.fen(), san: null, uci: null }];
+  for (const u of AN.moves) { const m = b.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); pos.push({ fen: b.fen(), san: m.san, uci: u }); }
+  AN.pos = pos;
+}
+function anBoard() { return new AN.Chess(AN.pos[AN.cursor].fen); }
+function anLegal() { return anBoard().moves({ verbose: true }).map(m => m.from + m.to + (m.promotion || "")); }
+function anSans(fen, pv) { const b = new AN.Chess(fen), out = []; for (const u of pv) { try { out.push(b.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san); } catch (e) { break; } } return out; }
+function anLabel(fen, sans) {   // "12.Nf3 Nc6 13.d4" numbered from this position
+  const [, turn, , , , fm] = fen.split(" "); let n = +fm, w = turn === "w";
+  return sans.map((s, k) => { const t = w ? `${n}.${s}` : (k === 0 ? `${n}…${s}` : s); if (!w) n++; w = !w; return t; }).join(" ");
+}
+function anPlay(uci) {
+  AN.moves = AN.moves.slice(0, AN.cursor).concat(uci); AN.cursor = AN.moves.length; AN.sel = null; anBuild(); anChanged();
+}
+function anGo(k) { k = Math.max(0, Math.min(AN.pos.length - 1, k)); if (k === AN.cursor) return; AN.cursor = k; AN.sel = null; anChanged(); }
+function anChanged() { if (AN.follow) AN.flip = AN.pos[AN.cursor].fen.split(" ")[1] === "b"; AN.lines = null; AN.depth = 0; anDraw(); anThink(); }
+async function anThink() {
+  const t = ++AN.ticket, fen = AN.pos[AN.cursor].fen, b = new AN.Chess(fen);
+  if (b.isGameOver()) { AN.lines = []; return anDraw(); }
+  for (const depth of [12, 18]) {
+    await sfQueue; if (t !== AN.ticket) return;   // the board moved on while the engine was busy
+    let lines; try { lines = await sfMulti(fen, depth, 3); } catch (e) { return; }
+    if (t !== AN.ticket) return;
+    AN.lines = lines.map(l => ({ cp: whiteCp(fen, l.score), mate: l.score.kind === "mate" ? l.score.v : null, pv: l.pv, sans: anSans(fen, l.pv.slice(0, 10)) })); AN.depth = depth; anDraw();
+  }
+}
+function anEvText(l, fen) {
+  if (l.mate !== null) { const whiteWins = (fen.split(" ")[1] === "w") === (l.mate > 0); return (whiteWins ? "+" : "−") + "M" + Math.abs(l.mate); }
+  return pzBarText(l.cp);
+}
+function anDraw() {
+  const p = AN.pos[AN.cursor], fen = p.fen, b = new AN.Chess(fen), turn = fen.split(" ")[1] === "w" ? "White" : "Black";
+  const legal = b.moves({ verbose: true }), dests = new Set(AN.sel ? legal.filter(m => m.from === AN.sel).map(m => m.to) : []);
+  const best = AN.lines && AN.lines[0];
+  renderGeneric($("#anBoard"), { fen, flip: AN.flip, last: p.uci, sel: AN.sel, dests, arrow: AN.showArrow && best && best.pv[0] ? [best.pv[0].slice(0, 2), best.pv[0].slice(2, 4)] : null });
+  // eval bar, white's share from white's side
+  let cp = best ? best.cp : 0; if (b.isCheckmate()) cp = turn === "White" ? -10000 : 10000; else if (b.isGameOver()) cp = 0;
+  const known = !!best || b.isGameOver(), frac = known ? 1 / (1 + Math.exp(-cp / 250)) : .5, fill = $("#anFill");
+  fill.style.height = (frac * 100) + "%"; fill.style.top = AN.flip ? "0" : "auto"; fill.style.bottom = AN.flip ? "auto" : "0";
+  const lab = $("#anEvalLab"); lab.textContent = best ? anEvText(best, fen) : b.isCheckmate() ? (cp > 0 ? "1-0" : "0-1") : b.isGameOver() ? "½" : "…";
+  lab.style.top = (AN.flip ? (cp >= 0 ? "4px" : "auto") : (cp >= 0 ? "auto" : "4px")); lab.style.bottom = (AN.flip ? (cp >= 0 ? "auto" : "4px") : (cp >= 0 ? "4px" : "auto"));
+  $("#anHead").innerHTML = `<b>${turn} to move</b>${b.inCheck() && !b.isCheckmate() ? ` <span class="pill">check</span>` : ""}`;
+  // best move for the side to move
+  let box;
+  if (b.isCheckmate()) box = `<div class="anbest"><span class="anmv">Checkmate</span><span class="anev">${turn === "White" ? "Black" : "White"} wins</span></div>`;
+  else if (b.isGameOver()) box = `<div class="anbest"><span class="anmv">Draw</span><span class="anev">${b.isStalemate() ? "stalemate" : b.isThreefoldRepetition() ? "threefold repetition" : b.isInsufficientMaterial() ? "not enough material to mate" : "50-move rule"}</span></div>`;
+  else if (!best) box = `<div class="anbest"><span class="small dim">Best move for ${turn}</span><span class="anmv dim">…</span><span class="anev">thinking</span></div>`;
+  else box = `<div class="anbest"><span class="small dim">Best move for ${turn}</span><span class="anmv">${esc(best.sans[0] || "")}</span><span class="anev">${anEvText(best, fen)} · depth ${AN.depth}${AN.depth < 18 ? "…" : ""}</span><button class="btn" id="anPlayBest" style="margin-left:auto">Play it</button></div>`;
+  $("#anBest").innerHTML = box;
+  if ($("#anPlayBest")) $("#anPlayBest").onclick = () => anPlay(best.pv[0]);
+  $("#anLines").innerHTML = AN.lines && AN.lines.length ? AN.lines.map((l, i) => `<div class="anline" data-i="${i}"><span class="ev">${anEvText(l, fen)}</span><span class="pv" title="${esc(anLabel(fen, l.sans))}"><b>${esc(anLabel(fen, l.sans.slice(0, 1)))}</b> ${esc(anLabel(fen, l.sans).split(" ").slice(1).join(" "))}</span></div>`).join("") : `<span class="dim small">${b.isGameOver() ? "Game over." : "thinking…"}</span>`;
+  $("#anMoves").innerHTML = AN.pos.length > 1 ? AN.pos.slice(1).map((x, k) => `<span class="mv ${k + 1 === AN.cursor ? "on" : ""}" data-k="${k + 1}">${k % 2 === 0 ? `${k / 2 + 1}.` : ""}${esc(x.san)}</span>`).join(" ") : `<span class="dim">no moves yet. Drag a piece or click one, then click a square.</span>`;
+  const on = $("#anMoves .mv.on"); if (on) on.scrollIntoView({ block: "nearest" });
+  $("#anArrow").textContent = AN.showArrow ? "Hide arrow" : "Show arrow";
+  $("#anFollow").classList.toggle("on", AN.follow);
+}
+async function renderAnalysis() {
+  const root = $("#tab-analysis");
+  if (IS_SNAPSHOT && !IS_SITE) { root.innerHTML = `<div class="card"><p class="muted">The analysis board needs Stockfish, which runs in the desktop helper or on the published site.</p></div>`; return; }
+  if (root.dataset.built) return;
+  root.innerHTML = `<div class="card pzcard"><div class="pzboard"><div class="pzhead" id="anHead"></div><div class="pzrow"><div class="evalbar"><div id="anFill"></div><span id="anEvalLab"></span></div><svg id="anBoard" viewBox="0 0 400 400"></svg></div>
+      <div class="pznav"><button class="btn" id="anStart" title="Start position">⏮</button><button class="btn" id="anBack" title="Back one move (←)">◀</button><button class="btn" id="anFwd" title="Forward one move (→)">▶</button><button class="btn" id="anFlip">Flip</button><button class="btn" id="anFollow" title="Turn the board to whoever is to move">Auto-flip</button><button class="btn" id="anNew">New game</button></div></div>
+    <div class="pzpanel"><div id="anBest"></div>
+      <div class="small dim" style="margin:6px 0 3px">Top 3 moves <span class="dim">· click one to play it</span></div><div id="anLines"></div>
+      <div class="small dim" style="margin:12px 0 3px">Moves <span class="dim">· click to jump back</span></div><div id="anMoves" class="mvs"></div>
+      <div class="pzbtns" style="margin-top:10px"><button class="btn" id="anArrow">Hide arrow</button></div>
+      <div class="note">Play both sides from the starting position. After every move, Stockfish works out the best move for whoever is to move, quickly first and then deeper. Evaluations are from White’s side (+ good for White). Moving back and playing something else starts a new line from there.</div></div></div>`;
+  root.dataset.built = 1;
+  try { AN.Chess = (await import("./vendor/chess.js")).Chess; } catch (e) { root.innerHTML = `<div class="card"><p class="loss">Couldn't load the chess rules: ${esc(e.message)}</p></div>`; delete root.dataset.built; return; }
+  anBuild();
+  $("#anStart").onclick = () => anGo(0); $("#anBack").onclick = () => anGo(AN.cursor - 1); $("#anFwd").onclick = () => anGo(AN.cursor + 1);
+  $("#anFlip").onclick = () => { AN.flip = !AN.flip; AN.follow = false; anDraw(); };
+  $("#anFollow").onclick = () => { AN.follow = !AN.follow; if (AN.follow) AN.flip = AN.pos[AN.cursor].fen.split(" ")[1] === "b"; anDraw(); };
+  $("#anNew").onclick = () => { AN.moves = []; AN.cursor = 0; AN.sel = null; anBuild(); anChanged(); };
+  $("#anArrow").onclick = () => { AN.showArrow = !AN.showArrow; anDraw(); };
+  $("#anMoves").onclick = e => { const k = e.target.dataset && e.target.dataset.k; if (k) anGo(+k); };
+  $("#anLines").onclick = e => { const row = e.target.closest(".anline"); if (row && AN.lines) anPlay(AN.lines[+row.dataset.i].pv[0]); };
+  document.addEventListener("keydown", e => { if ($("#tab-analysis").classList.contains("hide") || /input|textarea/i.test(e.target.tagName)) return;
+    if (e.key === "ArrowLeft") { anGo(AN.cursor - 1); e.preventDefault(); } else if (e.key === "ArrowRight") { anGo(AN.cursor + 1); e.preventDefault(); } });
+  bindBoardInput($("#anBoard"), {
+    pieceAt: sq => fenPieces(AN.pos[AN.cursor].fen)[sq],
+    canPick: sq => anLegal().some(u => u.startsWith(sq)),
+    getSel: () => AN.sel, setSel: s => { AN.sel = s; anDraw(); },
+    onMove: (from, to) => { const legal = anLegal(), base = from + to, uci = legal.includes(base + "q") ? base + "q" : base; if (legal.includes(uci)) anPlay(uci); else { AN.sel = null; anDraw(); } } });
+  anDraw(); anThink();
+}
+
 /* ---------- puzzle trainer: a small analysis board with an eval bar ---------- */
 const PZ = { list: [], i: -1, cur: null, state: "idle", attempts: 0, right: 0, recorded: false, start: { turn: "white", fullmove: 1 }, moves: [], pos: [], cursor: 0,
   sel: null, hint: null, flip: false, msg: "", ev: null, enginePv: [], engineSans: null, evalCache: new Map(), evalTicket: 0 };
@@ -1876,7 +1979,7 @@ async function loadAll() {
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hide", s.id !== "tab-" + b.dataset.tab));
-  if (b.dataset.tab === "review") renderReviewList(); if (b.dataset.tab === "openings") renderOpenings(); if (b.dataset.tab === "explorer" && !IS_SNAPSHOT) renderExplorerTab(); if (b.dataset.tab === "mates") renderMates(); if (b.dataset.tab === "session") renderSession();
+  if (b.dataset.tab === "review") renderReviewList(); if (b.dataset.tab === "openings") renderOpenings(); if (b.dataset.tab === "explorer" && !IS_SNAPSHOT) renderExplorerTab(); if (b.dataset.tab === "mates") renderMates(); if (b.dataset.tab === "session") renderSession(); if (b.dataset.tab === "analysis") renderAnalysis();
 });
 $("#refreshBtn").onclick = async () => {
   const b = $("#refreshBtn"), t = $("#statusTxt"); b.disabled = true; t.textContent = "SYNCING…";
