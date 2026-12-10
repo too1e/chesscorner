@@ -293,6 +293,10 @@
   .ssdots { display: inline-flex; gap: 3px; vertical-align: middle; } .ssdots i { width: 9px; height: 9px; display: inline-block; background: #777; } .ssdots i.win { background: var(--good); } .ssdots i.loss { background: #7a3535; }
   .hab.on { border-color: var(--fg); } .sschip { font: 600 9.5px var(--mono, monospace); letter-spacing: .08em; text-transform: uppercase; padding: 1px 5px; border: 1px solid var(--line2); color: var(--dim); margin-left: 6px; } .sschip.real { color: var(--fg); border-color: var(--muted); } .sschip.now { color: #000; background: var(--fg); border-color: var(--fg); }
   .ssgrid .hab .hh { flex-direction: column; align-items: flex-start; gap: 1px; } .ssgrid .hab .hh > span:first-child { white-space: nowrap; }
+  .ttkpis { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); } .ttkpis b { display: block; font: 600 17px var(--mono, monospace); color: var(--fg); }
+  .ttbar { position: relative; height: 8px; background: #161616; border: 1px solid #222; min-width: 50px; } .ttbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--bad); } .ttbar.best i { background: var(--good); }
+  .tttable { width: 100%; } .tttable td, .tttable th { padding: 5px 6px; } .tttable th { white-space: normal; vertical-align: bottom; } .tttable .num { text-align: right; font-family: var(--mono, monospace); white-space: nowrap; } .tttable td.bar { width: 28%; }
+  .ttplan { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; align-items: baseline; font-size: 13px; } .ttplan > b { font: 700 15px var(--mono, monospace); white-space: nowrap; }
   .sstable td { padding: 5px 6px; } .sstable .num { text-align: right; }
   @media (max-width: 900px) { .ssgrid { grid-template-columns: minmax(0, 1fr); } }
   /* narrow screens (phones, small windows): kept last so they override the desktop sizes above */
@@ -313,6 +317,7 @@
   }
   @media (max-width: 560px) {
     :root { --S: calc(100vw - 58px); --S2: calc(100vw - 50px); --RV: calc(100vw - 104px); --GV: calc(100vw - 92px); }
+    .tttable .mvn { display: none; } .tttable th { font-size: 9.5px; letter-spacing: .08em; } .tttable td, .tttable th { padding: 5px 4px; } .tttable td.bar { width: 22%; }
     #tab-analysis .pzcard { padding: 10px; } #tab-analysis .pzboard { flex: 1 1 100%; min-width: 0; } #tab-analysis .pzpanel { min-width: 0; }
     #tab-analysis .evalbar { width: 30px; } #tab-analysis .evalbar span { font-size: 10px; left: 1px; right: 1px; }
     #tab-analysis .pzrow svg { width: var(--GV); height: var(--GV); min-width: 0; min-height: 0; }
@@ -339,6 +344,7 @@
     <button data-tab="openings">Openings</button>
     <button data-tab="explorer">Explorer</button>
     <button data-tab="analysis">Analysis</button>
+    <button data-tab="time">Time</button>
     <button data-tab="training">Training</button>
     <button data-tab="mates">Mates</button>
     <button data-tab="bot">Vs bot</button>
@@ -355,6 +361,7 @@
   <section id="tab-openings" class="hide"></section>
   <section id="tab-explorer" class="hide"></section>
   <section id="tab-analysis" class="hide"></section>
+  <section id="tab-time" class="hide"></section>
   <section id="tab-training" class="hide"></section>
   <section id="tab-mates" class="hide"></section>
   <section id="tab-bot" class="hide"></section>
@@ -437,6 +444,7 @@ async function snapApi(path, body) {
       if (id) { const g = S.games[id]; return { left_at: g.left_at, last_named: g.last_named, current: g.current }; }
       const oid = snapIdx.open.get(key + "|" + body.moves.length); if (oid) return { current: { name: S.games[oid].openName } }; no(); }
     case "/api/review": { const r = S.reviews[q.get("id")] || (IS_SITE && siteReviews()[q.get("id")]); if (!r) throw new Error("not reviewed"); return r; }
+    case "/api/thinktime": return S.thinktime || { controls: [] };
     case "/api/moveacc": return S.moveacc[(q.get("tc") || "") + "|" + (q.get("color") || "")] || S.moveacc["|"];
     case "/api/opening/lines": return S.opening_lines;
     case "/api/opening/line": return S.opening_line[q.get("id")];
@@ -1305,6 +1313,69 @@ function renderGeneric(svg, st) {
   svg.innerHTML = g;
 }
 
+/* ---------- think time: how long you spend on a move vs how good it was ---------- */
+const TT = { data: null, ctl: null };
+const ttSec = v => v == null ? "–" : v >= 60 ? `${Math.floor(v / 60)}:${String(Math.round(v % 60)).padStart(2, "0")}` : `${v < 10 ? Math.round(v * 10) / 10 : Math.round(v)}s`;
+const ttRange = (lo, hi) => hi == null ? `${ttSec(lo)}+` : `${lo ? ttSec(lo).replace("s", "") : 0}–${ttSec(hi)}`;
+const ttPct = v => v == null ? "–" : `${Math.round(v)}%`;
+const ttBar = (v, max, cls = "") => `<div class="ttbar ${cls}"><i style="width:${v == null ? 0 : Math.min(100, 100 * v / max)}%"></i></div>`;
+async function renderTime() {
+  const root = $("#tab-time");
+  if (!TT.data) {
+    root.innerHTML = `<div class="card"><p class="muted">${IS_SNAPSHOT ? "Loading…" : "Checking new games with Stockfish… (a few seconds; the first time takes several minutes)"}</p></div>`;
+    try { TT.data = await api("/api/thinktime"); } catch (e) { root.innerHTML = `<div class="card"><p class="loss">${esc(e.message)}</p></div>`; return; }
+  }
+  const list = TT.data.controls || [];
+  if (!list.length) { root.innerHTML = `<div class="card"><p class="muted">Not enough timed games with clock data yet.</p></div>`; return; }
+  if (!TT.ctl || !list.some(c => c.control === TT.ctl)) TT.ctl = list[0].control;
+  const c = list.find(x => x.control === TT.ctl), [d0, d1] = c.cuts;
+  const ph = Object.fromEntries(c.phases.map(p => [p.key, p])), df = Object.fromEntries(c.difficulty.map(p => [p.key, p]));
+  const fastBl = c.blunders.fast, slowerThanUsual = c.blunders.typical > c.typical;
+  const headline = fastBl != null && fastBl < 25 ? "Your blunders aren’t snap moves" : "A lot of your blunders are snap moves";
+  const lede = `Only ${ttPct(fastBl)} of your blunders took under ${ttSec(d0)}. Your typical blunder took <b>${ttSec(c.blunders.typical)}</b>, against <b>${ttSec(c.typical)}</b> for an ordinary move${slowerThanUsual ? ", so they mostly come from moves you thought about, not rushed ones" : ""}.`;
+  const maxBl = Math.max(...c.by_time.map(b => b.blunder || 0), ...c.by_clock.map(b => b.blunder || 0), 1);
+  const timeRows = c.by_time.map(b => b.n < 25 ? "" : `<tr><td class="num">${ttRange(b.lo, b.hi)}</td><td class="num dim mvn">${b.n}</td><td class="bar">${ttBar(b.blunder, maxBl)}</td><td class="num">${ttPct(b.blunder)}</td><td class="num">${ttPct(b.best)}</td><td class="num">${Math.round(b.acc)}</td></tr>`).join("");
+  const clockRows = c.by_clock.map(b => b.n < 25 ? "" : `<tr><td class="num">${Math.round(b.lo * 100)}–${Math.round(Math.min(b.hi, 1) * 100)}%</td><td class="num dim mvn">${b.n}</td><td class="bar">${ttBar(b.blunder, maxBl)}</td><td class="num">${ttPct(b.blunder)}</td><td class="num">${Math.round(b.acc)}</td></tr>`).join("");
+  const diffName = { easy: ["Easy", "several moves are fine"], medium: ["Medium", "a few good options"], critical: ["Critical", "only one move works"] };
+  const diffRows = c.difficulty.map(p => `<tr><td><b>${diffName[p.key][0]}</b><div class="dim small">${diffName[p.key][1]}</div></td><td class="num dim mvn">${p.n}</td><td class="num">${ttSec(p.typical)}</td><td class="num">${ttPct(p.blunder)}</td><td class="num">${ttPct(p.share)}</td></tr>`).join("");
+  const crit = df.critical, critRows = crit.by_time.map(b => b.n < 15 ? "" : `<tr><td class="num">${ttRange(b.lo, b.hi)}</td><td class="num dim mvn">${b.n}</td><td class="bar">${ttBar(b.best, 100, "best")}</td><td class="num">${ttPct(b.best)}</td></tr>`).join("");
+  const phName = { opening: "Opening<div class=\"dim small\">moves 1–10</div>", middlegame: "Middlegame", endgame: "Endgame<div class=\"dim small\">12 or fewer pieces</div>" };
+  const phRows = c.phases.map(p => p.n < 30 ? `<tr><td>${phName[p.key]}</td><td class="num dim mvn">${p.n}</td><td colspan="4" class="dim small">too few moves</td></tr>` : `<tr><td>${phName[p.key]}</td><td class="num dim mvn">${p.n}</td><td class="num"><b>${ttSec(p.found)}</b></td><td class="num mvn">${ttSec(p.typical)}</td><td class="num">${ttSec(p.blundered)}</td><td class="num">${ttPct(p.blunder)}</td></tr>`).join("");
+  // a time plan from your own numbers
+  const mv = c.game.moves || 25, openN = Math.min(10, mv), midN = Math.max(0, mv - openN);
+  const openT = ph.opening.found || c.typical, midT = (ph.middlegame.found || c.typical) + (c.base >= 180 ? Math.max(1, Math.round(c.base / 200)) : 0);
+  const used = openN * openT + midN * midT, check = c.base >= 180 ? Math.max(1, Math.round(c.base / 200)) : 0;
+  const plan = `<div class="ttplan">
+      <b>${ttSec(openT)}</b><span><b style="font:inherit;font-weight:600">Opening moves.</b> That’s how long you usually take when you find the best one, and quick opening moves are among your most accurate.</span>
+      <b>${ttSec(midT)}</b><span><b style="font:inherit;font-weight:600">Middlegame moves:</b> ${check ? `about ${ttSec(ph.middlegame.found)} to choose, plus ${ttSec(check)} for a safety check before you let go. What does their last move attack? Is anything of mine left unprotected? Is there a check or capture against me?` : "there’s no time for a full check at this speed, so just glance at what their last move attacks."}</span>
+      ${c.decide_by ? `<b>${ttSec(c.decide_by)}</b><span><b style="font:inherit;font-weight:600">The cut-off when you’re hunting for one key move.</b> If you haven’t seen it by ${ttSec(c.decide_by)}, more time rarely finds it, so ${check ? "finish your safety check and " : ""}play the safest reasonable move.</span>` : ""}
+      ${ph.endgame.n >= 30 ? `<b>${ttSec(ph.endgame.found)}</b><span><b style="font:inherit;font-weight:600">Endgame moves.</b></span>` : ""}
+    </div>
+    <p class="small muted" style="margin:10px 0 0">For a typical ${mv}-move game that’s about ${ttSec(used)} of your ${ttSec(c.base)}${used < c.base * .6 ? ", leaving plenty in hand" : used < c.base * .85 ? ", leaving a little in hand" : ", which is cutting it close, so trim the middlegame"}.</p>`;
+  root.innerHTML = `<div class="bar"><div class="seg" id="ttCtl">${list.map(x => `<button data-k="${x.control}" class="${x.control === c.control ? "on" : ""}">${esc(x.label)}</button>`).join("")}</div><span class="dim small">${c.games} games · ${c.moves.toLocaleString()} of your moves checked by Stockfish</span></div>
+    <div class="ssgrid">
+      <div class="card" style="grid-column:1/-1"><h2>${headline}</h2><p style="margin:4px 0 0">${lede}</p>
+        <div class="ttkpis"><span>Typical move<b>${ttSec(c.typical)}</b></span><span>Typical blunder<b>${ttSec(c.blunders.typical)}</b></span><span>Blunders under ${ttSec(d0)}<b>${ttPct(fastBl)}</b></span><span>Clock left at the end<b>${Math.round((c.game.clock_left || 0) * 100)}%</b></span>${c.decide_by ? `<span>Decide by on hard moves<b>${ttSec(c.decide_by)}</b></span>` : ""}</div></div>
+      <div class="card"><h2>Think time vs mistakes</h2>
+        <table class="tttable"><tr><th>Time on move</th><th class="num mvn">Moves</th><th colspan="2">Blunders</th><th class="num">Best move</th><th class="num">Accuracy</th></tr>${timeRows}</table>
+        <div class="note">Longer thinks partly mean harder positions, so the next card holds difficulty steady.</div></div>
+      <div class="card"><h2>When only one move works</h2>
+        <table class="tttable"><tr><th>Time on move</th><th class="num mvn">Moves</th><th colspan="2">Found it</th></tr>${critRows}</table>
+        <div class="note">Positions where the best move was clearly better than the rest (${crit.n} of them). How often you found it, by how long you looked.</div></div>
+      <div class="card"><h2>By position difficulty</h2>
+        <table class="tttable"><tr><th>Position</th><th class="num mvn">Moves</th><th class="num">Typical</th><th class="num">Blunders</th><th class="num">Of all blunders</th></tr>${diffRows}</table>
+        <div class="note">Difficulty is how much better Stockfish’s best move was than its second best. Blunders in easy positions are usually pieces left unprotected.</div></div>
+      <div class="card"><h2>By phase</h2>
+        <table class="tttable"><tr><th>Phase</th><th class="num mvn">Moves</th><th class="num">Finding best</th><th class="num mvn">Typical</th><th class="num">Blunders took</th><th class="num">Blunders</th></tr>${phRows}</table>
+        <div class="note">“Finding best” is your median time on the moves where you played Stockfish’s top choice.</div></div>
+      <div class="card"><h2>Clock pressure</h2>
+        <table class="tttable"><tr><th>Clock left</th><th class="num mvn">Moves</th><th colspan="2">Blunders</th><th class="num">Accuracy</th></tr>${clockRows}</table></div>
+      <div class="card"><h2>Your time plan <span class="dim">· ${esc(c.label)}</span></h2>${plan}</div>
+    </div>
+    <div class="note" style="margin-top:10px">Stockfish depth ${TT.data.depth} on every position, counting only moves where the game was still in the balance (neither side up more than about 5 pawns). Blunder = gives away 20%+ winning chance, the same scale the Review tab uses. These show what tends to go together in your games, not proof of cause.</div>`;
+  root.querySelectorAll("#ttCtl button").forEach(b => b.onclick = () => { TT.ctl = b.dataset.k; renderTime(); });
+}
+
 /* ---------- analysis board: play both sides from the start, Stockfish says the best move for whoever is to move ---------- */
 const AN_START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const AN = { Chess: null, moves: [], cursor: 0, pos: [], flip: false, follow: false, sel: null, lines: null, depth: 0, ticket: 0, showArrow: true };
@@ -1979,7 +2050,7 @@ async function loadAll() {
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hide", s.id !== "tab-" + b.dataset.tab));
-  if (b.dataset.tab === "review") renderReviewList(); if (b.dataset.tab === "openings") renderOpenings(); if (b.dataset.tab === "explorer" && !IS_SNAPSHOT) renderExplorerTab(); if (b.dataset.tab === "mates") renderMates(); if (b.dataset.tab === "session") renderSession(); if (b.dataset.tab === "analysis") renderAnalysis();
+  if (b.dataset.tab === "review") renderReviewList(); if (b.dataset.tab === "openings") renderOpenings(); if (b.dataset.tab === "explorer" && !IS_SNAPSHOT) renderExplorerTab(); if (b.dataset.tab === "mates") renderMates(); if (b.dataset.tab === "session") renderSession(); if (b.dataset.tab === "analysis") renderAnalysis(); if (b.dataset.tab === "time") renderTime();
 });
 $("#refreshBtn").onclick = async () => {
   const b = $("#refreshBtn"), t = $("#statusTxt"); b.disabled = true; t.textContent = "SYNCING…";

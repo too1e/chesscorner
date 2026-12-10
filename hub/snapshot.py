@@ -76,6 +76,7 @@ def build(S, site=False):
         "opening_report": openings.report(S["opening_games"]()),
         "opening_explore": opening_explore,
         "mates": S["mates_state"](),
+        "thinktime": _thinktime(S, raw),
         "site": site,
         "pieces": {f[:-4]: _b64(os.path.join(HERE, "pieces", f)) for f in os.listdir(os.path.join(HERE, "pieces")) if f.endswith(".svg")},
     }
@@ -90,6 +91,15 @@ def build(S, site=False):
         marker = "<script>"
     i = html.index(marker)
     return html[:i] + "<script>window.__SNAPSHOT__=" + blob + ";</script>\n" + html[i:]
+
+
+def _thinktime(S, raw):
+    tt = S["thinktime"]
+    try:
+        tt.update(raw)
+    except Exception:
+        pass
+    return tt.summary(raw)
 
 
 def mate_puzzles(S, rows):

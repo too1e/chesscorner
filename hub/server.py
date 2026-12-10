@@ -46,6 +46,7 @@ import analysis  # noqa: E402
 import coach  # noqa: E402
 import book  # noqa: E402
 import opening_info  # noqa: E402
+import thinktime  # noqa: E402
 import openings  # noqa: E402
 import stats  # noqa: E402
 import training  # noqa: E402
@@ -539,6 +540,10 @@ class Handler(SimpleHTTPRequestHandler):
                                        "rows": stats.rows(raw_games())})
             if url.path == "/api/moveacc":
                 return self.send_json(move_accuracy(q.get("tc", [""])[0] or None, q.get("color", [""])[0] or None))
+            if url.path == "/api/thinktime":
+                raw = raw_games()
+                thinktime.update(raw)
+                return self.send_json(thinktime.summary(raw))
             if url.path == "/api/mates":
                 return self.send_json(mates_state())
             if url.path == "/api/mates/practice":
