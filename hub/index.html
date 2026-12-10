@@ -77,9 +77,10 @@
   .opmsg { width: 240px; font-size: 13.5px; line-height: 1.55; }
   .exwrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; }
   .exwrap svg { display: block; width: var(--S3); height: var(--S3); min-width: 280px; min-height: 280px; }
+  .exrow { display: flex; gap: 8px; } #exInfo tr.hov td { background: #1d1d1d; }
   #exInfo { max-height: calc(100vh - 92px); overflow: auto; } #exInfo table td, #exInfo table th { padding: 5px 8px; }
   .scrollcard { max-height: calc(100vh - 92px); overflow: auto; }
-  @media (max-width: 1150px) { .opwrap, .exwrap { grid-template-columns: 1fr; } .oprow { flex-wrap: wrap; } .oprow svg, .exwrap svg { width: min(100%, 520px); height: auto; } }
+  @media (max-width: 1150px) { .opwrap, .exwrap { grid-template-columns: 1fr; } .oprow { flex-wrap: wrap; } .oprow svg, .exwrap svg { width: min(100%, 520px); height: auto; } .exwrap .exrow svg { width: min(calc(100% - 46px), 520px); } }
   /* accuracy by move number */
   .mamain { display: flex; gap: 18px; align-items: flex-start; } .machart { flex: 1.7; min-width: 0; } .maside { flex: 1; min-width: 260px; }
   .maphases { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -148,7 +149,7 @@
   .pzrow svg { display: block; width: var(--S); height: var(--S); min-width: 280px; min-height: 280px; }
   .evalbar { position: relative; width: 38px; background: #2a2a2a; border: 1px solid var(--line2); flex: none; }
   .evalbar::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: #777; z-index: 1; }
-  .evalbar #pzFill, .evalbar #gvFill, .evalbar #rvFill, .evalbar #anFill { position: absolute; left: 0; right: 0; background: #ececec; transition: height .25s; }
+  .evalbar #pzFill, .evalbar #gvFill, .evalbar #rvFill, .evalbar #anFill, .evalbar #exFill { position: absolute; left: 0; right: 0; background: #ececec; transition: height .25s; }
   .evalbar span { position: absolute; left: 3px; right: 3px; z-index: 2; text-align: center; white-space: nowrap; font: 600 11px/1 var(--mono); padding: 4px 0; background: #000; color: #fff; border: 1px solid #555; }
   .pznav { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .anbest { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line2); border-left: 3px solid #f48c3c; background: var(--panel); margin-bottom: 10px; }
@@ -1188,17 +1189,32 @@ async function renderOpenings() {
 /* ---------- opening explorer ---------- */
 const EX = { data: null, sel: null, flip: false };
 async function exLoad(body) { const msg = $("#exMsg"); msg.textContent = ""; try { EX.data = await api("/api/explore", body); EX.sel = null; exRender(); } catch (e) { msg.textContent = e.message; $("#exInfo").innerHTML = EX.data ? $("#exInfo").innerHTML : `<p class="loss">${esc(e.message)}</p>`; } }
-function exPlay(ucis) { exLoad({ moves: [...EX.data.moves, ...ucis] }); }
+function exPlay(ucis) { EX.hover = null; exLoad({ moves: [...EX.data.moves, ...ucis] }); }
+function exHover(rows, uciOf) {   // highlight a table row's move on the board while the mouse is over it
+  rows.forEach(tr => { tr.onmouseenter = () => { EX.hover = uciOf(tr); tr.classList.add("hov"); exBoard(); }; tr.onmouseleave = () => { tr.classList.remove("hov"); if (EX.hover === uciOf(tr)) { EX.hover = null; exBoard(); } }; });
+}
+function exBar(cp, label) {   // eval bar beside the board, white's share filling from white's side
+  const fill = $("#exFill"), lab = $("#exEvalLab"); if (!fill) return;
+  const known = cp != null, frac = known ? 1 / (1 + Math.exp(-cp / 250)) : .5; cp = cp || 0;
+  fill.style.height = (frac * 100) + "%"; fill.style.top = EX.flip ? "0" : "auto"; fill.style.bottom = EX.flip ? "auto" : "0";
+  lab.textContent = label || (known ? pzBarText(cp) : "…");
+  lab.style.top = (EX.flip ? (cp >= 0 ? "4px" : "auto") : (cp >= 0 ? "auto" : "4px")); lab.style.bottom = (EX.flip ? (cp >= 0 ? "auto" : "4px") : (cp >= 0 ? "4px" : "auto"));
+}
 function exBoard() {
   const d = EX.data, size = 400, sq = size / 8, pcs = fenPieces(d.fen), turnWhite = d.turn === "white";
   const dests = new Set(EX.sel ? d.legal.filter(u => u.slice(0, 2) === EX.sel).map(u => u.slice(2, 4)) : []); let g = "";
   for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
     const file = EX.flip ? 7 - f : f, rank = EX.flip ? r : 7 - r, name = FILES[file] + (rank + 1), light = (file + rank) % 2 === 1;
-    let fill = light ? LIGHT : DARK; if (d.last && (name === d.last.slice(0, 2) || name === d.last.slice(2, 4))) fill = light ? "#f2f29a" : "#b5c64a"; if (name === EX.sel) fill = "#f6f669";
+    let fill = light ? LIGHT : DARK; if (d.last && (name === d.last.slice(0, 2) || name === d.last.slice(2, 4))) fill = light ? "#f2f29a" : "#b5c64a"; if (EX.hover && (name === EX.hover.slice(0, 2) || name === EX.hover.slice(2, 4))) fill = light ? "#f7c08a" : "#e0904f"; if (name === EX.sel) fill = "#f6f669";
     g += `<rect x="${f * sq}" y="${r * sq}" width="${sq}" height="${sq}" fill="${fill}" data-sq="${name}"/>`; const p = pcs[name]; if (p) g += pieceImg(p, f * sq, r * sq, sq);
     if (dests.has(name)) g += `<circle cx="${f * sq + sq / 2}" cy="${r * sq + sq / 2}" r="${p ? sq * 0.45 : sq * 0.16}" fill="${p ? "none" : "rgba(30,60,15,.55)"}" stroke="${p ? "rgba(30,60,15,.55)" : "none"}" stroke-width="5" style="pointer-events:none"/>`;
     if (f === 0) g += `<text x="2" y="${r * sq + 11}" font-size="10" fill="#555" style="pointer-events:none">${rank + 1}</text>`;
     if (r === 7) g += `<text x="${f * sq + sq - 9}" y="${size - 3}" font-size="10" fill="#555" style="pointer-events:none">${FILES[file]}</text>`;
+  }
+  if (EX.hover) {   // arrow for the move under the mouse in the tables
+    const ctr = n => { const fi = FILES.indexOf(n[0]), rk = +n[1] - 1, col = EX.flip ? 7 - fi : fi, row = EX.flip ? rk : 7 - rk; return [col * sq + sq / 2, row * sq + sq / 2]; };
+    const [x1, y1] = ctr(EX.hover.slice(0, 2)), [x2, y2] = ctr(EX.hover.slice(2, 4)), ang = Math.atan2(y2 - y1, x2 - x1), hl = 17, hw = 12, bx = x2 - Math.cos(ang) * hl, by = y2 - Math.sin(ang) * hl;
+    g += `<line x1="${x1}" y1="${y1}" x2="${bx}" y2="${by}" stroke="rgba(244,140,60,.92)" stroke-width="7" stroke-linecap="round" style="pointer-events:none"/><polygon points="${x2},${y2} ${bx + Math.sin(ang) * hw},${by - Math.cos(ang) * hw} ${bx - Math.sin(ang) * hw},${by + Math.cos(ang) * hw}" fill="rgba(244,140,60,.92)" style="pointer-events:none"/>`;
   }
   const svg = $("#exBoard"); svg.innerHTML = g;
 
@@ -1217,6 +1233,8 @@ function exRender() {
   exEngine();
   document.querySelectorAll("#exInfo tr[data-n]").forEach(tr => tr.onclick = () => exPlay([d.next[+tr.dataset.n].uci]));
   document.querySelectorAll("#exInfo tr[data-l]").forEach(tr => tr.onclick = () => exPlay(d.lines[+tr.dataset.l].uci));
+  exHover(document.querySelectorAll("#exInfo tr[data-n]"), tr => d.next[+tr.dataset.n].uci);
+  exHover(document.querySelectorAll("#exInfo tr[data-l]"), tr => d.lines[+tr.dataset.l].uci[0]);
 }
 function exNumbered(fen, sans) {   // "3.Bb5 a6 4.Ba4" style, from the position in `fen`
   const f = fen.split(" "); let white = f[1] === "w", n = +f[5] || 1;
@@ -1224,23 +1242,42 @@ function exNumbered(fen, sans) {   // "3.Bb5 a6 4.Ba4" style, from the position 
 }
 async function exEngine() {
   const d = EX.data, box = $("#exBest"); if (!box || !d) return;
-  if (d.game_over) { box.innerHTML = ""; return; }
-  if (d.next.length && !EX.engineOn) { box.innerHTML = `<button class="btn" id="exEngBtn">Show the engine’s best moves</button>`; $("#exEngBtn").onclick = () => { EX.engineOn = true; exEngine(); }; return; }
   const ticket = EX.ticket = (EX.ticket || 0) + 1;
+  if (d.game_over) {
+    const mated = d.check, winner = d.turn === "white" ? "Black" : "White";
+    box.innerHTML = `<div class="anbest"><span class="anmv">${mated ? "Checkmate" : "Game over"}</span><span class="anev">${mated ? `${winner} wins` : "draw (no legal moves, or not enough material to mate)"}</span></div>`;
+    exBar(mated ? (winner === "White" ? 10000 : -10000) : 0, mated ? (winner === "White" ? "1-0" : "0-1") : "½"); return;
+  }
+  exBar(null);
+  if (d.next.length && !EX.engineOn) {
+    box.innerHTML = `<button class="btn" id="exEngBtn">Show the engine’s best moves</button>`; $("#exEngBtn").onclick = () => { EX.engineOn = true; exEngine(); };
+    try {
+      const x = await sfEval(d.fen, 13); if (ticket !== EX.ticket) return;
+      exBar(whiteCp(d.fen, x.score));
+      if (x.score && x.score.kind === "mate") { EX.engineOn = true; exEngine(); }   // a forced mate is worth showing straight away
+    } catch (e) { /* bar stays blank */ }
+    return;
+  }
   box.innerHTML = `<h2>${d.next.length ? "Engine" : "Out of book · engine"} suggests</h2><p class="muted small">Thinking…</p>`;
   let lines;
   try { lines = await sfMulti(d.fen, 13, 3); } catch (e) { box.innerHTML = ""; return; }
   if (ticket !== EX.ticket) return;
+  if (lines.length) exBar(whiteCp(d.fen, lines[0].score));
   const rows = await Promise.all(lines.map(async l => { const r = await api("/api/position", { fen: d.fen, moves: l.pv.slice(0, 5) }); return { l, sans: r.positions.slice(1).map(x => x.san) }; }));
   if (ticket !== EX.ticket) return;
-  box.innerHTML = `<h2>${d.next.length ? "Engine" : "Out of book · engine"} suggests <span class="dim">· evaluations are from White’s side (+ good for White)</span></h2>
+  const top = rows[0] && rows[0].l.score, mover = d.turn === "white" ? "White" : "Black", other = mover === "White" ? "Black" : "White";
+  const mateNote = top && top.kind === "mate" ? (top.v > 0
+      ? `<div class="anbest"><span class="anmv">Mate in ${top.v}</span><span class="anev">${mover} can force checkmate, starting with <b>${esc(rows[0].sans[0])}</b>${top.v > 1 ? `: ${esc(exNumbered(d.fen, rows[0].sans.slice(0, top.v * 2 - 1)))}` : ""}</span></div>`
+      : `<div class="anbest" style="border-left-color:var(--bad)"><span class="anmv">Mated in ${-top.v}</span><span class="anev">${other} has a forced checkmate whatever ${mover} plays. The best defence is <b>${esc(rows[0].sans[0])}</b>.</span></div>`) : "";
+  box.innerHTML = `${mateNote}<h2>${d.next.length ? "Engine" : "Out of book · engine"} suggests <span class="dim">· evaluations are from White’s side (+ good for White)</span></h2>
     <table><tr><th>Best moves from here</th><th class="num">Eval</th><th>Likely continuation</th></tr>${rows.map((x, i) => `<tr class="click" data-pv="${i}"><td class="mono"><b>${esc(x.sans[0])}</b></td><td class="num">${pzBarText(whiteCp(d.fen, x.l.score))}</td><td class="small mono">${esc(exNumbered(d.fen, x.sans))}</td></tr>`).join("")}</table>`;
   box.querySelectorAll("tr[data-pv]").forEach(tr => tr.onclick = () => exPlay([lines[+tr.dataset.pv].pv[0]]));
+  exHover(box.querySelectorAll("tr[data-pv]"), tr => lines[+tr.dataset.pv].pv[0]);
 }
 function renderExplorerTab() {
   const root = $("#tab-explorer");
   if (root.dataset.built) return;
-  root.innerHTML = `<div class="exwrap"><div class="card"><h2>Board</h2><svg id="exBoard" viewBox="0 0 400 400"></svg>
+  root.innerHTML = `<div class="exwrap"><div class="card"><h2>Board</h2><div class="exrow"><div class="evalbar"><div id="exFill"></div><span id="exEvalLab"></span></div><svg id="exBoard" viewBox="0 0 400 400"></svg></div>
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><button class="btn" id="exUndo">◀ Undo</button><button class="btn" id="exReset">Reset</button><button class="btn" id="exFlip">Flip</button><input id="exText" placeholder="Paste moves: 1.e4 e5 2.Nf3 Nc6 …" style="flex:1;min-width:120px"><button class="btn" id="exLoad">Load</button></div><div id="exMsg" class="loss small" style="margin-top:4px;min-height:1.2em"></div></div>
     <div class="card" id="exInfo"><p class="muted">Loading the opening book…</p></div></div>`;
   root.dataset.built = 1;
@@ -1250,7 +1287,7 @@ function renderExplorerTab() {
     getSel: () => EX.sel, setSel: x => { EX.sel = x; exBoard(); },
     onMove: (f, t) => { const d = EX.data, base = f + t, promo = d.legal.includes(base + "q") ? "q" : ""; if (d.legal.includes(base + promo)) exPlay([base + promo]); else { EX.sel = null; exBoard(); } } });
   $("#exUndo").onclick = () => EX.data && EX.data.moves.length && exLoad({ moves: EX.data.moves.slice(0, -1) }); $("#exReset").onclick = () => exLoad({ moves: [] });
-  $("#exFlip").onclick = () => { EX.flip = !EX.flip; if (EX.data) exBoard(); }; $("#exLoad").onclick = () => { const t = $("#exText").value.trim(); if (t) exLoad({ text: t }); };
+  $("#exFlip").onclick = () => { EX.flip = !EX.flip; if (EX.data) { exBoard(); exEngine(); } }; $("#exLoad").onclick = () => { const t = $("#exText").value.trim(); if (t) exLoad({ text: t }); };
   $("#exText").onkeydown = e => { if (e.key === "Enter") $("#exLoad").click(); }; exLoad({ moves: [] });
 }
 
